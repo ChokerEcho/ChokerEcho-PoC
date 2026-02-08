@@ -1,0 +1,13 @@
+{
+  "name": "choker-echo-monorepo",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:web": "bun run --filter @choker-echo/web dev",
+    "build:web": "bun run --filter @choker-echo/web build",
+    "lint": "bun run --filter '*' lint"
+  }
+}
