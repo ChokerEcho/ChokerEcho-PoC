@@ -42,13 +42,23 @@ export default function DataAnalysisPage() {
 
   if (!mounted) return null;
 
-  const labels = ["a", "i", "u", "e", "o"];
+  const labels = ["a", "i", "u", "e", "o", "ka", "sa", "ta", "na", "ha", "ma", "ya", "ra", "wa", "n"];
   const labelNames: Record<string, string> = {
     a: "あ (A)",
     i: "い (I)",
     u: "う (U)",
     e: "え (E)",
     o: "お (O)",
+    ka: "か (KA)",
+    sa: "さ (SA)",
+    ta: "た (TA)",
+    na: "な (NA)",
+    ha: "は (HA)",
+    ma: "ま (MA)",
+    ya: "や (YA)",
+    ra: "ら (RA)",
+    wa: "わ (WA)",
+    n: "ん (N)",
   };
 
   const colors: Record<string, string> = {
@@ -57,6 +67,16 @@ export default function DataAnalysisPage() {
     u: "from-orange-500 to-red-500",
     e: "from-green-500 to-emerald-500",
     o: "from-yellow-500 to-amber-500",
+    ka: "from-red-500 to-pink-500",
+    sa: "from-cyan-500 to-blue-500",
+    ta: "from-green-500 to-teal-500",
+    na: "from-indigo-500 to-purple-500",
+    ha: "from-pink-500 to-rose-500",
+    ma: "from-amber-500 to-orange-500",
+    ya: "from-lime-500 to-green-500",
+    ra: "from-violet-500 to-purple-500",
+    wa: "from-sky-500 to-blue-500",
+    n: "from-slate-500 to-gray-500",
   };
 
   const maxCount = stats

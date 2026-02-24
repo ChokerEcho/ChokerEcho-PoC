@@ -37,3 +37,27 @@ __pycache__/
 # IDEs
 .vscode/
 .idea/
+
+# Training data (personal voice data, large WAV files)
+apps/web/uploads/**/*.wav
+apps/web/uploads.zip
+
+# ML model binaries
+*.pkl
+*.joblib
+
+# Generated analysis outputs
+services/analysis/*.png
+services/analysis/*.json
+services/analysis/chokerecho_v2_colab.ipynb
+
+# Log files
+*.log
+dev.log
+lt.log
+
+# SSL certificates (generated locally)
+apps/web/certificates/
+
+# Temp / misc
+temp/

@@ -1,78 +1,104 @@
-# ChokerEcho
+# ChokerEcho PoC
 
-Active Acoustic Sensingを用いた無発声音声認識プロジェクト。
-超音波（18-22kHz）を口腔内に照射し、その反射パターンの変化から口の形（「あ・い・う・え・お」）を識別します。
+> **Active Acoustic Sensing** を用いた無発声音声認識のプロトタイプ
 
-## 📁 ディレクトリ構成
+スマートフォンから超音波（18–22 kHz）を口腔内に照射し、その反射パターンの変化から**口の形（あいうえお）を識別**します。発声不要・テキスト入力の新しい方法を目指す研究 PoC です。
 
-- **`apps/web`**: Next.js によるデータ収集・管理プラットフォーム。
-- **`services/analysis`**: Python による信号処理・機械学習分析スクリプト。
-- **`packages`**: 共有ライブラリ（将来用）。
+## 🔬 概要
 
----
+```
+スマートフォン
+  └─ スピーカー → 超音波 (20kHz) → 口腔内反射
+                ← マイク    ← 反射エコー
+                                  │
+                      特徴量抽出 (MFCC / メルスペクトログラム)
+                                  │
+                        機械学習モデル → あいうえお判定
+```
+
+## 📁 構成
+
+```
+ChokerEcho-PoC/
+├── apps/web/          # Next.js データ収集 Web アプリ
+│   ├── app/sensor/    # スマホ録音インターフェース (Sequential Mode)
+│   ├── app/data/      # 収集データ確認
+│   └── uploads/       # 録音データ保存先 (.gitignore)
+└── services/analysis/ # Python 分析・学習スクリプト
+    ├── save_model.py   # モデル学習 (メルスペクトログラム統計)
+    ├── train_mfcc.py   # モデル学習 v2 (MFCC + K-Fold CV)
+    └── analyze.py      # 実験的な特徴量比較
+```
 
 ## 🚀 クイックスタート
 
-### 1. 全体の準備 (Node.js/Bun)
-
-このプロジェクトは [Bun](https://bun.sh) ワークスペースを使用しています。
+### Web アプリ（録音）
 
 ```bash
-# 依存関係のインストール
+# 依存関係インストール
 bun install
 
-# Webアプリの起動
+# 開発サーバー起動
 bun run dev:web
 ```
 
-### 2. 分析環境の準備 (Python)
+スマートフォンから `http://<PC-IP>:3000/sensor` にアクセして録音。
+
+**Sequential Mode** でラベル（あ/い/う/え/お）を自動で切り替えながら連続録音できます。
+
+### 分析・学習（Python）
 
 ```bash
 cd services/analysis
-python3 -m venv .venv
+
+# uv で環境構築
+uv venv --python 3.11
 source .venv/bin/activate
-pip install -r requirements.txt
+uv pip install -r requirements.txt
+
+# MFCC 特徴量 + K-Fold 交差検証でモデル学習
+uv run train_mfcc.py
+
+# 既存モデル (メルスペクトログラム統計) で学習
+uv run save_model.py
 ```
 
----
+## 📊 現状の精度
 
-## 📱 各サービスの使い方
+| 特徴量                            | クラス数 | CV 精度 |
+| --------------------------------- | -------- | ------- |
+| メルスペクトログラム統計 (23 dim) | 2–3      | ~70–89% |
+| MFCC + Δ + ΔΔ (85 dim)            | 3        | ~50–58% |
 
-### Webアプリ (`apps/web`)
+> **課題**: 録音セッション間の位置ずれにより精度が不安定。1 セッションで全クラスを録音することで改善します。
 
-スマートフォンをセンサーとして使い、大量の学習データを効率的に収集します。
+## 🗺️ ロードマップ
 
-*   **データ収集**: スマホで `/sensor` にアクセス。
-*   **リアルタイム監視**: PCで `/` を開き、収集状況を確認。
-*   **データ統計**: PCで `/data` を開き、収集済みデータの品質をチェック。
+- [x] データ収集 Web アプリ
+- [x] Sequential Mode（連続ラベル録音）
+- [x] 基本的な機械学習パイプライン (RF / SVM / GBT)
+- [x] MFCC 特徴量 + K-Fold 交差検証
+- [ ] BiLSTM による時系列モデル（Google Colab ノートブック準備済み）
+- [ ] 位置ロバスト性（複数ポジション学習）
+- [ ] リアルタイム認識（ONNX Runtime Web）
+- [ ] チョーカー型デバイス化
 
-詳細な手順は [apps/web/QUICKSTART.md](apps/web/QUICKSTART.md) をご覧ください。
+## 🛠 開発コマンド
 
-### 分析サービス (`services/analysis`)
+| コマンド               | 内容                       |
+| ---------------------- | -------------------------- |
+| `bun run dev:web`      | Web アプリ開発サーバー起動 |
+| `bun run build:web`    | Web アプリビルド           |
+| `uv run train_mfcc.py` | MFCC モデル学習            |
+| `uv run save_model.py` | スペクトログラムモデル学習 |
 
-収集した `.wav` ファイルから特徴量を抽出し、機械学習モデルを構築します。
+## ⚙️ 技術スタック
 
-*   **超音波分析**: `python analyze_ultrasonic.py`
-*   **モデル保存**: `python save_model.py`
+- **Frontend**: Next.js 14 / TypeScript / Tailwind CSS
+- **Backend**: Next.js API Routes
+- **ML**: scikit-learn / scipy / numpy
+- **Packaging**: Bun (JS) / uv (Python)
 
-詳細な解説は [services/analysis/README.md](services/analysis/README.md) をご覧ください。
+## 📝 ライセンス
 
----
-
-## 🛠 開発者向けコマンド
-
-ルートディレクトリから実行可能です。
-
-| コマンド | 内容 |
-| :--- | :--- |
-| `bun run dev:web` | Webアプリの開発サーバー起動 |
-| `bun run build:web` | Webアプリのビルド |
-| `bun install` | 全ワークスペースの依存関係インストール |
-
----
-
-## 🎓 ドキュメント一覧
-
-*   [クイックスタート (Web)](apps/web/QUICKSTART.md) - 5分でデータ収集を始める方法
-*   [使用ガイド (Web)](apps/web/USAGE_GUIDE.md) - 詳細な設定とベストプラクティス
-*   [分析ガイド (Analysis)](services/analysis/README.md) - 信号処理と機械学習の解説
+MIT

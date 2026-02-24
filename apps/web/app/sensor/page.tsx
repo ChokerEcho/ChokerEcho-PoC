@@ -7,6 +7,9 @@ interface RecordingConfig {
   cooldownDuration: number; // ms
   burstCount: number;
   autoAdvanceLabel: boolean;
+  sequentialMode: boolean;
+  labelDelay: number; // ms between labels in sequential mode
+  sequenceLabels: string[]; // labels to cycle through
 }
 
 export default function SensorPage() {
@@ -20,12 +23,24 @@ export default function SensorPage() {
   const [mounted, setMounted] = useState(false);
   const [recordingProgress, setRecordingProgress] = useState(0);
   const [burstProgress, setBurstProgress] = useState({ current: 0, total: 0 });
+  const [sequenceProgress, setSequenceProgress] = useState<{
+    labelIndex: number;
+    totalLabels: number;
+  } | null>(null);
+  const [labelCountdown, setLabelCountdown] = useState<{
+    seconds: number;
+    nextLabel: string;
+    nextLabelId: string;
+  } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [config, setConfig] = useState<RecordingConfig>({
     recordingDuration: 1000,
     cooldownDuration: 300,
     burstCount: 10,
     autoAdvanceLabel: false,
+    sequentialMode: false,
+    labelDelay: 4000,
+    sequenceLabels: ["a", "i", "u", "e", "o"],
   });
 
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -40,6 +55,16 @@ export default function SensorPage() {
     { id: "u", display: "う", color: "from-orange-500 to-red-500" },
     { id: "e", display: "え", color: "from-green-500 to-emerald-500" },
     { id: "o", display: "お", color: "from-yellow-500 to-amber-500" },
+    { id: "ka", display: "か", color: "from-red-500 to-pink-500" },
+    { id: "sa", display: "さ", color: "from-cyan-500 to-blue-500" },
+    { id: "ta", display: "た", color: "from-green-500 to-teal-500" },
+    { id: "na", display: "な", color: "from-indigo-500 to-purple-500" },
+    { id: "ha", display: "は", color: "from-pink-500 to-rose-500" },
+    { id: "ma", display: "ま", color: "from-amber-500 to-orange-500" },
+    { id: "ya", display: "や", color: "from-lime-500 to-green-500" },
+    { id: "ra", display: "ら", color: "from-violet-500 to-purple-500" },
+    { id: "wa", display: "わ", color: "from-sky-500 to-blue-500" },
+    { id: "n", display: "ん", color: "from-slate-500 to-gray-500" },
   ];
 
   // Broadcast sensor state to server
@@ -118,9 +143,11 @@ export default function SensorPage() {
 
   const initAudio = useCallback(async () => {
     if (!audioCtxRef.current) {
-      audioCtxRef.current = new (window.AudioContext ||
+      audioCtxRef.current = new (
+        window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext)();
+          .webkitAudioContext
+      )();
     }
     if (audioCtxRef.current.state === "suspended") {
       await audioCtxRef.current.resume();
@@ -265,74 +292,100 @@ export default function SensorPage() {
     labelRef.current = nextLabel;
   }, [labels]);
 
+  // Run one burst (N samples) for a given label
+  const runBurst = useCallback(
+    async (burstLabel: string, totalBursts: number) => {
+      setBurstProgress({ current: 0, total: totalBursts });
+      await broadcastSensorState("burst_start", { total: totalBursts });
+
+      for (let i = 0; i < totalBursts && isRunningRef.current; i++) {
+        setBurstProgress({ current: i + 1, total: totalBursts });
+        setRecordingState("recording");
+        setStatus(`[${burstLabel.toUpperCase()}] ${i + 1}/${totalBursts}`);
+        setRecordingProgress(0);
+        await broadcastSensorState("sample_start", {
+          label: burstLabel,
+          index: i + 1,
+          total: totalBursts,
+        });
+        await recordAndUpload(config.recordingDuration, burstLabel);
+
+        if (i < totalBursts - 1 && isRunningRef.current) {
+          setRecordingState("cooldown");
+          setStatus(`次まで ${config.cooldownDuration}ms...`);
+          setRecordingProgress(0);
+          await new Promise((r) => setTimeout(r, config.cooldownDuration));
+        }
+      }
+      await broadcastSensorState("burst_complete");
+    },
+    [recordAndUpload, config, broadcastSensorState],
+  );
+
   const startBurstRecording = useCallback(async () => {
     if (isRunningRef.current) return;
 
     await initAudio();
     startSonar();
-
     setIsRunning(true);
     isRunningRef.current = true;
 
-    const totalBursts = config.burstCount;
-    setBurstProgress({ current: 0, total: totalBursts });
+    if (config.sequentialMode) {
+      // ── Sequential mode: cycle through all selected labels ──
+      const targets = config.sequenceLabels;
+      setSequenceProgress({ labelIndex: 0, totalLabels: targets.length });
 
-    // Broadcast burst start
-    await broadcastSensorState("burst_start", { total: totalBursts });
+      for (let li = 0; li < targets.length && isRunningRef.current; li++) {
+        const seqLabel = targets[li];
+        const seqDisplay =
+          labels.find((l) => l.id === seqLabel)?.display ?? seqLabel;
 
-    for (let i = 0; i < totalBursts && isRunningRef.current; i++) {
-      const currentLabel = labelRef.current;
-      setBurstProgress({ current: i + 1, total: totalBursts });
+        // Countdown between labels
+        if (li > 0 && isRunningRef.current) {
+          const countSecs = Math.max(1, Math.round(config.labelDelay / 1000));
+          for (let c = countSecs; c > 0 && isRunningRef.current; c--) {
+            setLabelCountdown({
+              seconds: c,
+              nextLabel: seqDisplay,
+              nextLabelId: seqLabel,
+            });
+            await new Promise((r) => setTimeout(r, 1000));
+          }
+          setLabelCountdown(null);
+        }
 
-      // Broadcast burst progress
-      await broadcastSensorState("burst_progress", {
-        current: i + 1,
-        total: totalBursts,
-      });
+        if (!isRunningRef.current) break;
 
-      setRecordingState("recording");
-      setStatus(`Recording ${i + 1}/${totalBursts}...`);
-      setRecordingProgress(0);
+        // Switch label & update progress
+        setLabel(seqLabel);
+        labelRef.current = seqLabel;
+        setSequenceProgress({ labelIndex: li, totalLabels: targets.length });
+        await broadcastSensorState("label_change", { label: seqLabel });
 
-      // Broadcast sample start
-      await broadcastSensorState("sample_start", {
-        label: currentLabel,
-        index: i + 1,
-        total: totalBursts,
-      });
-
-      await recordAndUpload(config.recordingDuration, currentLabel);
-
-      if (i < totalBursts - 1 && isRunningRef.current) {
-        setRecordingState("cooldown");
-        setStatus(`Next in ${config.cooldownDuration}ms...`);
-        setRecordingProgress(0);
-        await broadcastSensorState("status_update", {
-          status: `Cooldown ${config.cooldownDuration}ms`,
-          recordingState: "cooldown",
-        });
-        await new Promise((r) => setTimeout(r, config.cooldownDuration));
+        await runBurst(seqLabel, config.burstCount);
       }
+
+      setSequenceProgress(null);
+      setStatus("Sequence complete! 🎉");
+    } else {
+      // ── Normal single-label burst ──
+      await runBurst(labelRef.current, config.burstCount);
+
+      if (config.autoAdvanceLabel && isRunningRef.current) {
+        advanceLabel();
+      }
+      setStatus("Burst complete!");
     }
 
-    // Broadcast burst complete
-    await broadcastSensorState("burst_complete");
-
-    // Auto advance to next label if enabled
-    if (config.autoAdvanceLabel && isRunningRef.current) {
-      advanceLabel();
-    }
-
-    // Reset state
+    // Reset
     isRunningRef.current = false;
     setIsRunning(false);
     setRecordingState("idle");
-    setStatus("Burst complete!");
     setRecordingProgress(0);
     setBurstProgress({ current: 0, total: 0 });
+    setLabelCountdown(null);
 
     await broadcastStatus("stop");
-
     if (oscillatorRef.current) {
       oscillatorRef.current.stop();
       oscillatorRef.current = null;
@@ -340,8 +393,9 @@ export default function SensorPage() {
   }, [
     initAudio,
     startSonar,
-    recordAndUpload,
+    runBurst,
     config,
+    labels,
     advanceLabel,
     broadcastStatus,
     broadcastSensorState,
@@ -354,6 +408,8 @@ export default function SensorPage() {
     setStatus("Stopped");
     setRecordingProgress(0);
     setBurstProgress({ current: 0, total: 0 });
+    setSequenceProgress(null);
+    setLabelCountdown(null);
 
     await broadcastStatus("stop");
     await broadcastSensorState("burst_complete");
@@ -514,26 +570,31 @@ export default function SensorPage() {
                 />
               </div>
 
-              {/* Auto Advance */}
+              {/* Sequential Mode */}
               <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-400">
-                  Auto-advance label after burst
-                </span>
+                <div>
+                  <span className="text-xs text-slate-300 font-medium">
+                    Sequential Mode
+                  </span>
+                  <p className="text-xs text-slate-500">
+                    全ラベルを自動で順番に録音
+                  </p>
+                </div>
                 <button
                   onClick={() =>
                     setConfig({
                       ...config,
-                      autoAdvanceLabel: !config.autoAdvanceLabel,
+                      sequentialMode: !config.sequentialMode,
                     })
                   }
                   disabled={isRunning}
                   className={`w-12 h-6 rounded-full transition-all ${
-                    config.autoAdvanceLabel ? "bg-blue-500" : "bg-white/10"
+                    config.sequentialMode ? "bg-green-500" : "bg-white/10"
                   }`}
                 >
                   <div
                     className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                      config.autoAdvanceLabel
+                      config.sequentialMode
                         ? "translate-x-6"
                         : "translate-x-0.5"
                     }`}
@@ -541,11 +602,104 @@ export default function SensorPage() {
                 </button>
               </div>
 
+              {/* Sequence Labels */}
+              {config.sequentialMode && (
+                <div>
+                  <div className="text-xs text-slate-400 mb-2">
+                    録音するラベル
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {labels
+                      .filter((l) => ["a", "i", "u", "e", "o"].includes(l.id))
+                      .map((l) => (
+                        <button
+                          key={l.id}
+                          disabled={isRunning}
+                          onClick={() => {
+                            const cur = config.sequenceLabels;
+                            const next = cur.includes(l.id)
+                              ? cur.filter((x) => x !== l.id)
+                              : [...cur, l.id];
+                            setConfig({
+                              ...config,
+                              sequenceLabels: next.length ? next : cur,
+                            });
+                          }}
+                          className={`px-3 py-1 rounded-lg text-sm font-bold transition-all ${
+                            config.sequenceLabels.includes(l.id)
+                              ? `bg-gradient-to-br ${l.color} text-white`
+                              : "bg-white/5 text-slate-500"
+                          }`}
+                        >
+                          {l.display}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Label Delay */}
+              {config.sequentialMode && (
+                <div>
+                  <div className="flex justify-between text-xs text-slate-400 mb-1">
+                    <span>ラベル間の準備時間</span>
+                    <span className="text-white font-medium">
+                      {config.labelDelay / 1000}s
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="2000"
+                    max="10000"
+                    step="1000"
+                    value={config.labelDelay}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        labelDelay: Number(e.target.value),
+                      })
+                    }
+                    className="w-full h-2 bg-white/10 rounded-lg appearance-none cursor-pointer accent-green-500"
+                    disabled={isRunning}
+                  />
+                </div>
+              )}
+
+              {/* Auto Advance (only when sequential off) */}
+              {!config.sequentialMode && (
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-slate-400">
+                    Auto-advance label after burst
+                  </span>
+                  <button
+                    onClick={() =>
+                      setConfig({
+                        ...config,
+                        autoAdvanceLabel: !config.autoAdvanceLabel,
+                      })
+                    }
+                    disabled={isRunning}
+                    className={`w-12 h-6 rounded-full transition-all ${
+                      config.autoAdvanceLabel ? "bg-blue-500" : "bg-white/10"
+                    }`}
+                  >
+                    <div
+                      className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                        config.autoAdvanceLabel
+                          ? "translate-x-6"
+                          : "translate-x-0.5"
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
+
               {/* Estimated Time */}
               <div className="pt-2 border-t border-white/10">
                 <div className="text-xs text-slate-500">
-                  Estimated time: ~{estimatedTime.toFixed(1)}s for{" "}
-                  {config.burstCount} samples
+                  {config.sequentialMode
+                    ? `推定時間: ~${((estimatedTime + config.labelDelay / 1000) * config.sequenceLabels.length).toFixed(0)}s (${config.sequenceLabels.length}ラベル × ${config.burstCount}件)`
+                    : `Estimated time: ~${estimatedTime.toFixed(1)}s for ${config.burstCount} samples`}
                 </div>
               </div>
             </div>
@@ -610,8 +764,79 @@ export default function SensorPage() {
           </div>
         </div>
 
+        {/* Label countdown overlay */}
+        {labelCountdown && (
+          <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950/90 backdrop-blur-sm">
+            <p className="text-slate-400 text-sm mb-2">次のラベル</p>
+            <div
+              className={`text-9xl font-black mb-4 bg-gradient-to-br ${
+                labels.find((l) => l.id === labelCountdown.nextLabelId)?.color
+              } bg-clip-text text-transparent`}
+            >
+              {labelCountdown.nextLabel}
+            </div>
+            <div className="text-6xl font-bold text-white mb-2">
+              {labelCountdown.seconds}
+            </div>
+            <p className="text-slate-500 text-xs">秒後に録音開始</p>
+          </div>
+        )}
+
         {/* Main display */}
         <div className="flex-1 flex flex-col items-center justify-center">
+          {/* Sequence overall progress */}
+          {sequenceProgress && (
+            <div className="w-full max-w-xs mb-4">
+              <div className="flex justify-between text-xs text-slate-400 mb-1">
+                <span>シーケンス進捗</span>
+                <span className="text-white font-medium">
+                  {sequenceProgress.labelIndex + 1} /{" "}
+                  {sequenceProgress.totalLabels}
+                </span>
+              </div>
+              <div className="flex gap-1 mb-2">
+                {config.sequenceLabels.map((lid, idx) => {
+                  const lbl = labels.find((l) => l.id === lid);
+                  const done = idx < sequenceProgress.labelIndex;
+                  const active = idx === sequenceProgress.labelIndex;
+                  return (
+                    <div
+                      key={lid}
+                      className={`flex-1 h-2 rounded-full transition-all ${
+                        done
+                          ? `bg-gradient-to-r ${lbl?.color}`
+                          : active
+                            ? `bg-gradient-to-r ${lbl?.color} animate-pulse`
+                            : "bg-white/10"
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+              <div className="flex justify-between">
+                {config.sequenceLabels.map((lid, idx) => {
+                  const lbl = labels.find((l) => l.id === lid);
+                  const done = idx < sequenceProgress.labelIndex;
+                  const active = idx === sequenceProgress.labelIndex;
+                  return (
+                    <span
+                      key={lid}
+                      className={`text-lg font-bold flex-1 text-center transition-all ${
+                        active
+                          ? "text-white scale-125"
+                          : done
+                            ? "text-slate-400"
+                            : "text-slate-600"
+                      }`}
+                    >
+                      {done ? "✓" : lbl?.display}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Big label display */}
           <div
             className={`
@@ -620,14 +845,14 @@ export default function SensorPage() {
               ${recordingState === "recording" ? "scale-110 animate-pulse" : ""}
             `}
           >
-            {label.toUpperCase()}
+            {labels.find((l) => l.id === label)?.display ?? label.toUpperCase()}
           </div>
 
           {/* Burst progress */}
           {burstProgress.total > 0 && (
             <div className="w-full max-w-xs mb-4">
               <div className="flex justify-between text-xs text-slate-400 mb-1">
-                <span>Burst Progress</span>
+                <span>録音進捗</span>
                 <span className="text-white font-medium">
                   {burstProgress.current} / {burstProgress.total}
                 </span>
@@ -722,16 +947,22 @@ export default function SensorPage() {
           {!isRunning ? (
             <button
               onClick={startBurstRecording}
-              className="
+              className={`
                 w-full py-5 rounded-2xl text-lg font-bold
-                bg-gradient-to-r from-red-500 to-rose-600
-                text-white shadow-lg shadow-red-500/25
+                ${
+                  config.sequentialMode
+                    ? "bg-gradient-to-r from-green-500 to-emerald-600 shadow-green-500/25"
+                    : "bg-gradient-to-r from-red-500 to-rose-600 shadow-red-500/25"
+                }
+                text-white shadow-lg
                 active:scale-[0.98] transition-transform
                 flex items-center justify-center gap-3
-              "
+              `}
             >
               <div className="w-3 h-3 rounded-full bg-white/30" />
-              START BURST ({config.burstCount}x)
+              {config.sequentialMode
+                ? `START SEQUENCE (${config.sequenceLabels.length}ラベル × ${config.burstCount}件)`
+                : `START BURST (${config.burstCount}x)`}
             </button>
           ) : (
             <button

@@ -1,0 +1,16 @@
+{
+  "labels": [
+    "a",
+    "i",
+    "u",
+    "e",
+    "o"
+  ],
+  "input_dim": 23,
+  "feature_type": "mel_spectrogram_statistics",
+  "target_freq": 20000,
+  "bandwidth": 2500,
+  "model_type": "RandomForestClassifier",
+  "accuracy": 0.8947368421052632,
+  "train_samples": 608
+}
